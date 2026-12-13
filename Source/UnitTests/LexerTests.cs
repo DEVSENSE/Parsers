@@ -18,6 +18,98 @@ namespace UnitTests
     {
         const string BuildScript = "build.bat";
 
+        [Fact]
+        public void CompressedStatePreservesNestedStateStack()
+        {
+            const string code = "<?php function f() { return <<<HTML\n{$this->f([\n";
+            using var lexer = new Lexer(code.AsMemory(), Encoding.UTF8);
+            while (lexer.GetNextToken() != Tokens.END) { }
+
+            var state = lexer.GetCompressedState();
+            var expected = new[]
+            {
+                Lexer.LexicalStates.ST_IN_HEREDOC,
+                Lexer.LexicalStates.ST_HEREDOC,
+                Lexer.LexicalStates.ST_IN_SCRIPTING,
+            };
+
+            for (int i = 0; i < 3; i++)
+            {
+                var stack = new Stack<Lexer.LexicalStates>();
+                Assert.Equal(expected.Length, state.PushStateStack(stack));
+                Assert.Equal(expected, stack.ToArray());
+
+                lexer.Initialize(ReadOnlyMemory<char>.Empty, Lexer.LexicalStates.INITIAL, true, 0);
+                lexer.RestoreCompressedState(state);
+                Assert.Equal(Lexer.LexicalStates.ST_IN_SCRIPTING, lexer.CurrentLexicalState);
+                Assert.Equal(expected[0], lexer.PreviousLexicalState);
+                state = lexer.GetCompressedState();
+            }
+        }
+
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void MultilineHeredocInterpolationRestoresHeredocState(int expressionLines)
+        {
+            var lines = new List<string>
+            {
+                "<?php\n",
+                "function f() {\n",
+                "return <<<HTML\n",
+                "{$this->field([\n",
+            };
+            lines.AddRange(Enumerable.Repeat("'required' => 1,\n", expressionLines));
+            lines.Add("])}\n");
+            lines.Add("body\n");
+            lines.Add("HTML;\n");
+            lines.Add("return 42;\n");
+            lines.Add("}\n");
+
+            using var lexer = new Lexer(ReadOnlyMemory<char>.Empty, Encoding.UTF8);
+            var state = lexer.GetCompressedState();
+            var tokens = new List<Tokens>();
+            var offset = 0;
+            foreach (var line in lines)
+            {
+                lexer.Initialize(line.AsMemory(), Lexer.LexicalStates.INITIAL, true, offset);
+                lexer.RestoreCompressedState(state);
+                Tokens token;
+                var tokenCount = 0;
+                while ((token = lexer.GetNextToken()) != Tokens.END)
+                {
+                    Assert.NotEqual(Tokens.T_ERROR, token);
+                    Assert.True(lexer.TokenLength > 0);
+                    Assert.True(++tokenCount <= line.Length);
+                    tokens.Add(token);
+                }
+
+                if (line == "])}\n")
+                    Assert.Equal(Lexer.LexicalStates.ST_HEREDOC, lexer.CurrentLexicalState);
+                if (line == "HTML;\n")
+                    Assert.Equal(Lexer.LexicalStates.ST_IN_SCRIPTING, lexer.CurrentLexicalState);
+
+                state = lexer.GetCompressedState();
+                offset += line.Length;
+            }
+
+            Assert.Equal(1, tokens.Count(token => token == Tokens.T_END_HEREDOC));
+            Assert.Equal(2, tokens.Count(token => token == Tokens.T_RETURN));
+            Assert.Equal(Lexer.LexicalStates.ST_IN_SCRIPTING, lexer.CurrentLexicalState);
+        }
+
+        [Theory]
+        [InlineData(Lexer.LexicalStates.ST_IN_HEREDOC)]
+        [InlineData(Lexer.LexicalStates.ST_IN_SHELL)]
+        public void IntermediateInterpolatedTextStateReturnsEof(Lexer.LexicalStates state)
+        {
+            using var lexer = new Lexer(ReadOnlyMemory<char>.Empty, Encoding.UTF8, initialState: state);
+            Assert.Equal(Tokens.EOF, lexer.GetNextToken());
+            Assert.Equal(Tokens.EOF, lexer.GetNextToken());
+            Assert.Equal(state, lexer.CurrentLexicalState);
+        }
+
         string GetRootDirectory()
         {
             var current = Directory.GetCurrentDirectory();

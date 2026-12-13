@@ -284,6 +284,56 @@ echo $arr{'index'};
 
             Assert.Empty(errors.Errors);
             Assert.NotNull(sourceUnit.Ast);
+
+            // tokenize line-by-line
+            TokenizeLineByLineTest(code);
+        }
+        [Theory]
+        [InlineData(@"<?php
+
+final class Demo {
+    private function field(string $name, array $attributes = []): string {
+        return $name;
+    }
+
+    public function render(): string {
+        return <<<HTML
+        <div>
+            {$this->field('message', [
+                'required' => 1,
+                'autofocus' => true,
+            ])}
+        </div>
+
+        HTML;
+    }
+}")]
+        private static void TokenizeLineByLineTest(string code)
+        {
+            var normalized_code = code.ReplaceLineEndings("\n").AsMemory();
+            var tokenizer = new Lexer(string.Empty.AsMemory(), Encoding.UTF8, features: LanguageFeatures.Basic);
+            var state = tokenizer.GetCompressedState();
+            var index = 0;
+            for (; ; )
+            {
+                var eol = normalized_code.Span.Slice(index).IndexOf('\n');
+                var line = eol >= 0 ? normalized_code.Slice(index, eol + 1) : normalized_code.Slice(index);
+
+                //
+                tokenizer.Initialize(line, Lexer.LexicalStates.INITIAL, true, index);
+                tokenizer.RestoreCompressedState(state);
+
+                //
+                while (tokenizer.GetNextToken() != Tokens.END) ;
+
+                state = tokenizer.GetCompressedState();
+
+                //
+                if (eol < 0)
+                    break;
+
+                index += eol + 1;
+            }
         }
 
         public const string Errors = "ERRORS:";

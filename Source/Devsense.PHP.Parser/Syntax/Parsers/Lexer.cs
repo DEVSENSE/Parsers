@@ -1061,7 +1061,7 @@ namespace Devsense.PHP.Syntax
             public int PushStateStack(Stack<LexicalStates> stack)
             {
                 var array = _stateStack;
-                for (int i = 0; i < _stateStack.Length; i++)
+                for (int i = array.Length - 1; i >= 0; i--)
                 {
                     stack.Push(array[i]);
                 }
